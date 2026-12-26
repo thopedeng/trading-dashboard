@@ -31,11 +31,18 @@ for ticker in tickers:
         st.warning(f"Ingen data for {ticker}")
         continue
     
-    # Beregn indikatorer
+    # --- KORRIGERT RSI-beregning ---
+    delta = data["Close"].diff()
+    gain = delta.where(delta > 0, 0.0)
+    loss = -delta.where(delta < 0, 0.0)
+    avg_gain = gain.rolling(14).mean()
+    avg_loss = loss.rolling(14).mean()
+    rs = avg_gain / avg_loss
+    data["RSI"] = 100 - (100 / (1 + rs))
+    
+    # SMA
     data["SMA20"] = data["Close"].rolling(20).mean()
     data["SMA50"] = data["Close"].rolling(50).mean()
-    data["RSI"] = 100 - (100 / (1 + data["Close"].pct_change().rolling(14).mean() / 
-                               data["Close"].pct_change().rolling(14).std()))
     
     # MACD
     ema12 = data["Close"].ewm(span=12).mean()
@@ -43,18 +50,30 @@ for ticker in tickers:
     data["MACD"] = ema12 - ema26
     data["MACD_Signal"] = data["MACD"].ewm(span=9).mean()
     
-    # Signal
+    # --- KORRIGERT signal-logikk (tvinger skalarverdier) ---
     siste = data.iloc[-1]
-    signal = "✅ Kjøp" if siste["RSI"] < 50 and siste["Close"] > siste["SMA20"] else \
-             "❌ Selg" if siste["RSI"] > 70 and siste["Close"] < siste["SMA20"] else \
-             "⚖️ Nøytral"
+    try:
+        rsi_val = float(siste["RSI"])
+        close_val = float(siste["Close"])
+        sma20_val = float(siste["SMA20"])
+        
+        if pd.isna(rsi_val) or pd.isna(close_val) or pd.isna(sma20_val):
+            signal = "⏳ Vent (mangler data)"
+        elif rsi_val < 50 and close_val > sma20_val:
+            signal = "✅ Kjøp"
+        elif rsi_val > 70 and close_val < sma20_val:
+            signal = "❌ Selg"
+        else:
+            signal = "⚖️ Nøytral"
+    except (ValueError, TypeError):
+        signal = "⚖️ Nøytral"
     
     col1, col2, col3, col4 = st.columns(4)
-    col1.metric("Pris", f"${siste['Close']:.2f}", 
-                f"{((siste['Close']/data.iloc[-2]['Close'])-1)*100:.2f}%")
-    col2.metric("RSI", f"{siste['RSI']:.1f}")
+    col1.metric("Pris", f"${close_val:.2f}", 
+                f"{((close_val/float(data.iloc[-2]['Close']))-1)*100:.2f}%")
+    col2.metric("RSI", f"{rsi_val:.1f}")
     col3.metric("Signal", signal)
-    col4.metric("Volum", f"{siste['Volume']:,.0f}")
+    col4.metric("Volum", f"{int(siste['Volume']):,}")
     
     # Chart
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True,
